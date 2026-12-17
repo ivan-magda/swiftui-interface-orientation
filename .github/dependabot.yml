@@ -2,6 +2,8 @@ version: 2
 updates:
   # Swift Package Manager dependencies
   - package-ecosystem: "swift"
+    assignees:
+      - "ivan-magda"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -21,6 +23,8 @@ updates:
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
+    assignees:
+      - "ivan-magda"
     directory: "/"
     schedule:
       interval: "weekly"
