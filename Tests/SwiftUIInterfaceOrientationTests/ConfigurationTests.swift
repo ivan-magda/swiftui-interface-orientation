@@ -1,26 +1,21 @@
+import SwiftUIInterfaceOrientation
 import Testing
 import UIKit
-@testable import SwiftUIInterfaceOrientation
 
 @Suite("Configuration", .tags(.configuration))
 struct ConfigurationTests {
-    @Test(
-        "Initializes with specified orientations",
-        arguments: [
-            UIInterfaceOrientationMask.landscape,
-            .all,
-            .portrait,
-            .allButUpsideDown
-        ]
-    )
-    func initWithOrientations(mask: UIInterfaceOrientationMask) {
-        let config = InterfaceOrientationManager.Configuration(defaultOrientations: mask)
-        #expect(config.defaultOrientations == mask)
+    @Test("Custom defaults preserve a single landscape side and upside-down portrait")
+    func customOrientations() {
+        let config = InterfaceOrientationManager.Configuration(
+            defaultOrientations: [.landscapeRight, .portraitUpsideDown]
+        )
+        #expect(config.defaultOrientations == [.landscapeRight, .portraitUpsideDown])
     }
 
-    @Test("fromInfoPlist returns valid configuration")
+    @Test("Missing Info.plist orientations allow all orientations", .tags(.infoPlist))
     func fromInfoPlist() {
+        // The package test host has no UISupportedInterfaceOrientations entry.
         let config = InterfaceOrientationManager.Configuration.fromInfoPlist()
-        #expect(!config.defaultOrientations.isEmpty)
+        #expect(config.defaultOrientations == .all)
     }
 }
