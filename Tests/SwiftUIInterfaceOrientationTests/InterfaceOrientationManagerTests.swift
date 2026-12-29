@@ -5,307 +5,88 @@ import UIKit
 @Suite("InterfaceOrientationManager", .serialized)
 @MainActor
 struct InterfaceOrientationManagerTests {
+    typealias Mask = UIInterfaceOrientationMask
 
-    // MARK: - Default Orientations
+    private let manager = InterfaceOrientationManager.shared
 
-    @Suite("Default Orientations")
-    @MainActor
-    struct DefaultOrientations {
-        private let manager = InterfaceOrientationManager.shared
+    init() { manager.removeAllConstraints() }
 
-        init() { manager.removeAllConstraints() }
+    @Test(
+        "Two views share their common orientations or fall back to defaults until one disappears",
+        .tags(.registration, .intersection),
+        arguments: [
+            (Mask.allButUpsideDown, Mask.portrait, Mask.portrait),
+            (.portrait, .allButUpsideDown, .portrait),
+            (.landscape, .landscapeLeft, .landscapeLeft),
+            (.allButUpsideDown, .landscape, .landscape),
+            (.portrait, .portrait, .portrait),
+            (.portrait, .landscape, .all),
+            (.landscapeLeft, .landscapeRight, .all)
+        ]
+    )
+    func activeViews(first: Mask, second: Mask, expected: Mask) {
+        let firstID = UUID()
+        let secondID = UUID()
 
-        @Test("Returns non-empty mask when no constraints registered")
-        func defaultOrientationsNonEmpty() {
-            #expect(!manager.supportedInterfaceOrientations.isEmpty)
-        }
+        manager.register(orientations: first, id: firstID)
+        #expect(manager.supportedInterfaceOrientations == first)
 
-        @Test("Contains portrait or landscape by default")
-        func defaultContainsPortraitOrLandscape() {
-            let defaults = manager.supportedInterfaceOrientations
-            #expect(!defaults.isEmpty)
-            #expect(defaults.contains(.portrait) || defaults.contains(.landscape))
-        }
+        manager.register(orientations: second, id: secondID)
+        #expect(manager.supportedInterfaceOrientations == expected)
+
+        manager.unregister(orientationsWithID: firstID)
+        #expect(manager.supportedInterfaceOrientations == second)
+
+        manager.unregister(orientationsWithID: secondID)
+        #expect(manager.supportedInterfaceOrientations == .all)
     }
 
-    // MARK: - Single Constraint Registration
+    @Test("Changing a view's mask replaces its previous constraint", .tags(.registration))
+    func updateConstraint() {
+        let id = UUID()
+        defer { manager.unregister(orientationsWithID: id) }
 
-    @Suite("Single Constraint Registration", .tags(.registration))
-    @MainActor
-    struct SingleConstraint {
-        private let manager = InterfaceOrientationManager.shared
+        manager.register(orientations: .portrait, id: id)
+        #expect(manager.supportedInterfaceOrientations == .portrait)
 
-        init() { manager.removeAllConstraints() }
+        manager.register(orientations: .landscape, id: id)
+        #expect(manager.supportedInterfaceOrientations == .landscape)
 
-        @Test(
-            "Registers a single constraint",
-            arguments: [
-                UIInterfaceOrientationMask.portrait,
-                .landscape,
-                .allButUpsideDown,
-                .landscapeLeft,
-                .landscapeRight
-            ]
-        )
-        func singleConstraint(mask: UIInterfaceOrientationMask) {
-            let id = UUID()
-            defer { manager.unregister(orientationsWithID: id) }
-            manager.register(orientations: mask, id: id)
-            #expect(manager.supportedInterfaceOrientations == mask)
-        }
+        manager.register(orientations: .allButUpsideDown, id: id)
+        #expect(manager.supportedInterfaceOrientations == .allButUpsideDown)
+
+        manager.register(orientations: .all, id: id)
+        #expect(manager.supportedInterfaceOrientations == .all)
     }
 
-    // MARK: - Multiple Constraints with Intersection
+    @Test("Removing an unknown view leaves the active constraint intact", .tags(.registration))
+    func unregisterUnknownView() {
+        let id = UUID()
+        defer { manager.unregister(orientationsWithID: id) }
 
-    @Suite("Multiple Constraints with Intersection", .tags(.intersection))
-    @MainActor
-    struct MultipleConstraints {
-        private let manager = InterfaceOrientationManager.shared
+        manager.register(orientations: .portrait, id: id)
+        manager.unregister(orientationsWithID: UUID())
 
-        init() { manager.removeAllConstraints() }
-
-        @Test(
-            "Intersection of two masks",
-            arguments: [
-                (
-                    UIInterfaceOrientationMask.allButUpsideDown,
-                    UIInterfaceOrientationMask.portrait,
-                    UIInterfaceOrientationMask.portrait
-                ),
-                (.landscape, .landscapeLeft, .landscapeLeft),
-                (.allButUpsideDown, .landscape, .landscape)
-            ]
-        )
-        func intersection(
-            mask1: UIInterfaceOrientationMask,
-            mask2: UIInterfaceOrientationMask,
-            expected: UIInterfaceOrientationMask
-        ) {
-            let id1 = UUID()
-            let id2 = UUID()
-            defer {
-                manager.unregister(orientationsWithID: id1)
-                manager.unregister(orientationsWithID: id2)
-            }
-            manager.register(orientations: mask1, id: id1)
-            manager.register(orientations: mask2, id: id2)
-            #expect(manager.supportedInterfaceOrientations == expected)
-        }
-
-        @Test("Multiple identical portrait constraints")
-        func multiplePortraitConstraints() {
-            let id1 = UUID()
-            let id2 = UUID()
-            let id3 = UUID()
-            defer {
-                manager.unregister(orientationsWithID: id1)
-                manager.unregister(orientationsWithID: id2)
-                manager.unregister(orientationsWithID: id3)
-            }
-
-            manager.register(orientations: .portrait, id: id1)
-            manager.register(orientations: .portrait, id: id2)
-            manager.register(orientations: .portrait, id: id3)
-
-            #expect(manager.supportedInterfaceOrientations == .portrait)
-        }
+        #expect(manager.supportedInterfaceOrientations == .portrait)
     }
 
-    // MARK: - Empty Intersection Fallback
+    @Test("Dismissing nested views restores each previous intersection", .tags(.intersection, .registration))
+    func nestedViews() {
+        let outer = UUID()
+        let middle = UUID()
+        let inner = UUID()
+        defer { manager.unregister(orientationsWithID: outer) }
 
-    @Suite("Empty Intersection Fallback", .tags(.intersection))
-    @MainActor
-    struct EmptyIntersectionFallback {
-        private let manager = InterfaceOrientationManager.shared
+        // Each pair shares two orientations, but only portrait is common to all three.
+        manager.register(orientations: .allButUpsideDown, id: outer)
+        manager.register(orientations: [.portrait, .landscapeLeft, .portraitUpsideDown], id: middle)
+        manager.register(orientations: [.portrait, .landscapeRight, .portraitUpsideDown], id: inner)
+        #expect(manager.supportedInterfaceOrientations == .portrait)
 
-        init() { manager.removeAllConstraints() }
+        manager.unregister(orientationsWithID: inner)
+        #expect(manager.supportedInterfaceOrientations == [.portrait, .landscapeLeft])
 
-        @Test(
-            "Conflicting constraints fall back to default",
-            arguments: zip(
-                [UIInterfaceOrientationMask.portrait, .landscapeLeft],
-                [UIInterfaceOrientationMask.landscape, .landscapeRight]
-            )
-        )
-        func conflictingFallsBackToDefault(
-            mask1: UIInterfaceOrientationMask,
-            mask2: UIInterfaceOrientationMask
-        ) {
-            let defaultOrientations = manager.supportedInterfaceOrientations
-            let id1 = UUID()
-            let id2 = UUID()
-            defer {
-                manager.unregister(orientationsWithID: id1)
-                manager.unregister(orientationsWithID: id2)
-            }
-
-            manager.register(orientations: mask1, id: id1)
-            manager.register(orientations: mask2, id: id2)
-
-            #expect(manager.supportedInterfaceOrientations == defaultOrientations)
-        }
-    }
-
-    // MARK: - Unregistration
-
-    @Suite("Unregistration", .tags(.registration))
-    @MainActor
-    struct Unregistration {
-        private let manager = InterfaceOrientationManager.shared
-
-        init() { manager.removeAllConstraints() }
-
-        @Test("Unregister restores default orientations")
-        func unregisterRestoresDefault() {
-            let defaultOrientations = manager.supportedInterfaceOrientations
-            let id = UUID()
-
-            manager.register(orientations: .portrait, id: id)
-            #expect(manager.supportedInterfaceOrientations == .portrait)
-
-            manager.unregister(orientationsWithID: id)
-            #expect(manager.supportedInterfaceOrientations == defaultOrientations)
-        }
-
-        @Test("Unregister one of multiple constraints")
-        func unregisterOneOfMultiple() {
-            let id1 = UUID()
-            let id2 = UUID()
-            defer { manager.unregister(orientationsWithID: id1) }
-
-            manager.register(orientations: .allButUpsideDown, id: id1)
-            manager.register(orientations: .portrait, id: id2)
-            #expect(manager.supportedInterfaceOrientations == .portrait)
-
-            manager.unregister(orientationsWithID: id2)
-            #expect(manager.supportedInterfaceOrientations == .allButUpsideDown)
-        }
-
-        @Test("Unregister non-existent ID has no effect")
-        func unregisterNonExistentId() {
-            let id = UUID()
-            let nonExistentId = UUID()
-            defer { manager.unregister(orientationsWithID: id) }
-
-            manager.register(orientations: .portrait, id: id)
-            manager.unregister(orientationsWithID: nonExistentId)
-
-            #expect(manager.supportedInterfaceOrientations == .portrait)
-        }
-
-        @Test("Unregister all constraints restores default")
-        func unregisterAllRestoresDefault() {
-            let defaultOrientations = manager.supportedInterfaceOrientations
-            let id1 = UUID()
-            let id2 = UUID()
-            let id3 = UUID()
-
-            manager.register(orientations: .portrait, id: id1)
-            manager.register(orientations: .portrait, id: id2)
-            manager.register(orientations: .portrait, id: id3)
-
-            manager.unregister(orientationsWithID: id1)
-            manager.unregister(orientationsWithID: id2)
-            manager.unregister(orientationsWithID: id3)
-
-            #expect(manager.supportedInterfaceOrientations == defaultOrientations)
-        }
-    }
-
-    // MARK: - Re-registration
-
-    @Suite("Re-registration", .tags(.registration))
-    @MainActor
-    struct ReRegistration {
-        private let manager = InterfaceOrientationManager.shared
-
-        init() { manager.removeAllConstraints() }
-
-        @Test(
-            "Re-register with same ID updates constraint",
-            arguments: zip(
-                [UIInterfaceOrientationMask.portrait, .portrait],
-                [UIInterfaceOrientationMask.landscape, .allButUpsideDown]
-            )
-        )
-        func reregisterUpdateConstraint(
-            initial: UIInterfaceOrientationMask,
-            updated: UIInterfaceOrientationMask
-        ) {
-            let id = UUID()
-            defer { manager.unregister(orientationsWithID: id) }
-
-            manager.register(orientations: initial, id: id)
-            #expect(manager.supportedInterfaceOrientations == initial)
-
-            manager.register(orientations: updated, id: id)
-            #expect(manager.supportedInterfaceOrientations == updated)
-        }
-    }
-
-    // MARK: - Edge Cases
-
-    @Suite("Edge Cases")
-    @MainActor
-    struct EdgeCases {
-        private let manager = InterfaceOrientationManager.shared
-
-        init() { manager.removeAllConstraints() }
-
-        @Test("Register same orientation as default")
-        func registerSameAsDefault() {
-            let defaultOrientations = manager.supportedInterfaceOrientations
-            let id = UUID()
-            defer { manager.unregister(orientationsWithID: id) }
-
-            manager.register(orientations: defaultOrientations, id: id)
-            #expect(manager.supportedInterfaceOrientations == defaultOrientations)
-        }
-
-        @Test("Complex intersection with progressive unregistration")
-        func complexIntersection() {
-            let id1 = UUID()
-            let id2 = UUID()
-            let id3 = UUID()
-            defer { manager.unregister(orientationsWithID: id1) }
-
-            manager.register(orientations: [.portrait, .landscapeLeft, .landscapeRight], id: id1)
-            manager.register(orientations: [.portrait, .landscapeLeft], id: id2)
-            manager.register(orientations: .portrait, id: id3)
-
-            #expect(manager.supportedInterfaceOrientations == .portrait)
-
-            manager.unregister(orientationsWithID: id3)
-            #expect(manager.supportedInterfaceOrientations == [.portrait, .landscapeLeft])
-
-            manager.unregister(orientationsWithID: id2)
-            #expect(
-                manager.supportedInterfaceOrientations == [.portrait, .landscapeLeft, .landscapeRight]
-            )
-        }
-
-        @Test("Registration order does not affect result")
-        func registrationOrderIndependent() {
-            let id1 = UUID()
-            let id2 = UUID()
-            defer {
-                manager.unregister(orientationsWithID: id1)
-                manager.unregister(orientationsWithID: id2)
-            }
-
-            manager.register(orientations: .portrait, id: id1)
-            manager.register(orientations: .allButUpsideDown, id: id2)
-            let result1 = manager.supportedInterfaceOrientations
-
-            manager.unregister(orientationsWithID: id1)
-            manager.unregister(orientationsWithID: id2)
-
-            manager.register(orientations: .allButUpsideDown, id: id2)
-            manager.register(orientations: .portrait, id: id1)
-            let result2 = manager.supportedInterfaceOrientations
-
-            #expect(result1 == result2)
-            #expect(result1 == .portrait)
-        }
+        manager.unregister(orientationsWithID: middle)
+        #expect(manager.supportedInterfaceOrientations == .allButUpsideDown)
     }
 }
